@@ -25,6 +25,10 @@ class FrogPilotVCruise:
     self.force_stop_timer = 0
     self.stop_distance = 0
 
+    self.driver_override_active = False
+    self.v_cruise_prev = 0.0
+    self.cruise_active_prev = False
+
   def update(self, long_control_active, now, time_validated, v_cruise, v_ego, sm, frogpilot_toggles):
     self.update_force_stop(long_control_active, v_ego, sm, frogpilot_toggles)
 
@@ -63,8 +67,30 @@ class FrogPilotVCruise:
       self.slc_target = 0
 
     slc_value = v_cruise
-    if frogpilot_toggles.speed_limit_controller and self.slc_target > 0:
-      slc_value = max(max(self.slc.overridden_speed, self.slc_target + self.slc_offset), frogpilot_variables.CRUISING_SPEED)
+    slc_target_active = self.slc_target if self.slc_target > 0 else self.slc.current_speed_limit
+    if frogpilot_toggles.speed_limit_controller and slc_target_active > 0:
+      slc_candidate = max(max(self.slc.overridden_speed, slc_target_active + self.slc_offset), frogpilot_variables.CRUISING_SPEED)
+
+      confirmation_pending = self.slc.unconfirmed_speed_limit > 0
+      v_cruise_changed = abs(v_cruise - self.v_cruise_prev) > 0.03
+      self.v_cruise_prev = v_cruise
+      cruise_active = sm["controlsState"].enabled
+
+      cruise_just_engaged = cruise_active and not self.cruise_active_prev
+      self.cruise_active_prev = cruise_active
+
+      if not cruise_active:
+        self.driver_override_active = False
+
+      if cruise_active and not confirmation_pending and not cruise_just_engaged and v_cruise_changed \
+          and abs(v_cruise - slc_candidate) > 0.03:
+        self.driver_override_active = True
+
+      slc_value = v_cruise if self.driver_override_active else slc_candidate
+    else:
+      self.driver_override_active = False
+      self.v_cruise_prev = 0.0
+      self.cruise_active_prev = False
 
     targets = [slc_value]
 

@@ -3,6 +3,8 @@ import math
 from numbers import Number
 
 from cereal import car, custom, log
+
+ButtonType = car.CarState.ButtonEvent.Type
 import cereal.messaging as messaging
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
@@ -72,6 +74,9 @@ class Controls:
     self.frogpilot_toggles = frogpilot_variables.get_frogpilot_toggles()
     self.lat_smooth_seconds = frogpilot_utilities.get_model_lat_smooth_seconds(self.frogpilot_toggles.model)
     self.using_custom_torque_params = False
+    self.slc_limit_kph_prev = 0.0
+    self.slc_limit_kph_was_zero = False
+    self.cruise_was_enabled_prev = False
 
     if self.CP.lateralTuning.which() == "torque" and (self.frogpilot_toggles.nnff or self.frogpilot_toggles.nnff_lite):
       self.LaC = LatControlNNFF(self.CP, self.CI, DT_CTRL)
@@ -216,9 +221,25 @@ class Controls:
     # Only sync while cruise is engaged AND SLC has an active target; when
     # slc_target is 0, frogpilotPlan.vCruise is stale/stuck and must not
     # overwrite the driver-set or vEgo-based initialize_v_cruise value.
+    cruise_just_engaged = CC.enabled and not self.cruise_was_enabled_prev
+    self.cruise_was_enabled_prev = CC.enabled
+    # RES on re-engage should restore previous vCruise (not wipe to slc_candidate);
+    # SET on re-engage should wipe to slc_candidate.
+    res_pressed_on_engage = cruise_just_engaged and any(be.type == ButtonType.resumeCruise for be in CS.buttonEvents)
+    slc_limit_kph = (self.sm['frogpilotPlan'].slcSpeedLimit + self.sm['frogpilotPlan'].slcSpeedLimitOffset) * CV.MS_TO_KPH
+    driver_deviated = abs(self.v_cruise_helper.v_cruise_kph - slc_limit_kph) > 0.1
+    slc_limit_changed = abs(slc_limit_kph - self.slc_limit_kph_prev) > 0.1 and self.slc_limit_kph_prev > 0.0
+    slc_limit_reappeared = self.slc_limit_kph_was_zero and slc_limit_kph > 0.0
+    self.slc_limit_kph_was_zero = slc_limit_kph == 0.0
+    unconfirmed = self.sm['frogpilotPlan'].unconfirmedSlcSpeedLimit > 0
+    skip_wipe = driver_deviated and (unconfirmed or not slc_limit_changed) and not cruise_just_engaged and not slc_limit_reappeared or res_pressed_on_engage
+    # Only track confirmed limit so accept (slc_limit_changed flips True) triggers the wipe.
+    if not unconfirmed and slc_limit_kph > 0.0:
+      self.slc_limit_kph_prev = slc_limit_kph
     if CC.enabled and self.frogpilot_toggles.speed_limit_controller \
         and self.sm['frogpilotPlan'].slcSpeedLimit > 0 \
-        and not self.sm['frogpilotPlan'].cscControllingSpeed:
+        and not self.sm['frogpilotPlan'].cscControllingSpeed \
+        and not skip_wipe:
       hudControl.setSpeed = float(self.sm['frogpilotPlan'].vCruise) * CV.MS_TO_KPH
     else:
       hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)
