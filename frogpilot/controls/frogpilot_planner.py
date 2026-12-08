@@ -44,6 +44,12 @@ class FrogPilotPlanner:
     self.accel_press_count = 0
     self.decel_press_count = 0
     self.experimental_mode_press_count = None
+
+    # Latch the most recent SET/RES press so the Speed Limit Controller can tell
+    # a RES restore (always an override) from a SET engage at the rising edge,
+    # even when the restored speed equals the limit.
+    self.last_press_button = None
+    self.last_press_latch = 0
     self.lane_width_left = 0
     self.lane_width_right = 0
     self.lateral_acceleration = 0
@@ -72,6 +78,15 @@ class FrogPilotPlanner:
     self.accel_press_count = sm["frogpilotCarState"].accelPressCount
     self.decel_press_count = sm["frogpilotCarState"].decelPressCount
     self.experimental_mode_press_count = sm["frogpilotCarState"].experimentalModePressCount
+
+    if self.accel_pressed:
+      self.last_press_button = "res"
+      self.last_press_latch = 10
+    elif self.decel_pressed:
+      self.last_press_button = "set"
+      self.last_press_latch = 10
+    elif self.last_press_latch > 0:
+      self.last_press_latch -= 1
 
     self.frogpilot_vcruise.slc.speed_limit_accepted = False
     for msg in messaging.drain_sock(self.ui_event_sock):
@@ -233,12 +248,17 @@ class FrogPilotPlanner:
     frogpilotPlan.slcMapSpeedLimit = self.frogpilot_vcruise.slc.map_speed_limit
     frogpilotPlan.slcMapboxSpeedLimit = self.frogpilot_vcruise.slc.mapbox_speed_limit
     frogpilotPlan.slcNextSpeedLimit = self.frogpilot_vcruise.slc.next_speed_limit
-    frogpilotPlan.slcOverriddenSpeed = self.frogpilot_vcruise.slc.overridden_speed
-    frogpilotPlan.slcSpeedLimit = self.frogpilot_vcruise.slc_target
+    # The on-road HUD should always draw the posted-limit sign (with offset).
+    # Do not publish the driver-override speed here: the HUD swaps the sign to
+    # the override value when this is non-zero. The override still drives vCruise
+    # (the MAX/UI HUD) and the SLC's internal state, so cruise behavior is
+    # unchanged.
+    frogpilotPlan.slcOverriddenSpeed = 0
+    frogpilotPlan.slcSpeedLimit = self.frogpilot_vcruise.slc.current_speed_limit
     frogpilotPlan.slcSpeedLimitOffset = self.frogpilot_vcruise.slc_offset
     frogpilotPlan.slcSpeedLimitSource = self.frogpilot_vcruise.slc.source
-    frogpilotPlan.speedLimitChanged = self.frogpilot_vcruise.slc.speed_limit_changed_timer > DT_MDL
-    frogpilotPlan.unconfirmedSlcSpeedLimit = self.frogpilot_vcruise.slc.unconfirmed_speed_limit
+    frogpilotPlan.speedLimitChanged = self.frogpilot_vcruise.slc.speed_limit_changed_timer > 0
+    frogpilotPlan.unconfirmedSlcSpeedLimit = self.frogpilot_vcruise.slc.unconfirmed_speed_limit if sm["controlsState"].enabled else 0
 
     frogpilotPlan.themeUpdateCount = theme_update_count
 

@@ -34,6 +34,18 @@ ACTIVE_STATES = (State.enabled, State.softDisabling, State.overriding)
 ButtonEvent = car.CarState.ButtonEvent
 ButtonType = car.CarState.ButtonEvent.Type
 CRUISE_LONG_PRESS = 50
+# FrogPilot: number of 100 Hz frames to hold the driver's adjusted set speed so
+# the model-rate (20 Hz) SpeedLimitController can observe the change and latch
+# the driver override before controlsd syncs the set speed back to SLC's target.
+DRIVER_ADJUST_HOLD_FRAMES = 30
+# FrogPilot: number of frames to preserve a freshly initialized SET/RES speed
+# before controlsd resumes syncing to frogpilotPlan.vCruise.
+JUST_INITIALIZED_HOLD_FRAMES = 20
+# FrogPilot: SLC low-speed floor. Speed limits below 25 MPH (imperial) or
+# 25 KM/H (metric) are not auto-applied as a cruise target (the sign still
+# shows them); SET falls back to the current speed.
+LOW_SPEED_FLOOR_MPH = 25
+LOW_SPEED_FLOOR_KPH = 25
 CRUISE_NEAREST_FUNC = {
   ButtonType.accelCruise: math.ceil,
   ButtonType.decelCruise: math.floor,
@@ -51,6 +63,9 @@ class VCruiseHelper:
     self.v_cruise_cluster_kph = V_CRUISE_UNSET
     self.v_cruise_kph_last = 0
     self.confirming_speed_limit = False
+    self.driver_adjusted_speed = False
+    self.driver_adjust_hold = 0
+    self.just_initialized = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
 
@@ -58,12 +73,19 @@ class VCruiseHelper:
   def v_cruise_initialized(self):
     return self.v_cruise_kph != V_CRUISE_UNSET
 
-  def update_v_cruise(self, CS, enabled, is_metric, speed_limit_changed, frogpilot_toggles):
+  def update_v_cruise(self, CS, enabled, is_metric, confirmation_pending, frogpilot_toggles):
     self.v_cruise_kph_last = self.v_cruise_kph
 
-    # FrogPilot variables
+    # FrogPilot: reset driver adjustment flag each frame; set True when
+    # _update_v_cruise_non_pcm changes cruise speed via +/- buttons.
+    self.driver_adjusted_speed = False
+    self.driver_adjust_hold = max(0, self.driver_adjust_hold - 1)
+    self.just_initialized = max(0, self.just_initialized - 1)
+
+    # FrogPilot: while a speed-limit confirmation is pending, the +/- buttons
+    # accept/deny it instead of adjusting the set speed.
     if any(b.pressed for b in CS.buttonEvents):
-      self.confirming_speed_limit = speed_limit_changed
+      self.confirming_speed_limit = confirmation_pending
 
     if CS.cruiseState.available:
       if not self.CP.pcmCruise:
@@ -71,6 +93,12 @@ class VCruiseHelper:
         self._update_v_cruise_non_pcm(CS, enabled, is_metric, frogpilot_toggles)
         self.v_cruise_cluster_kph = self.v_cruise_kph
         self.update_button_timers(CS, enabled)
+
+        # FrogPilot: a real +/- adjustment happened. Hold the adjusted set
+        # speed so the model-rate SpeedLimitController can latch the override
+        # before controlsd syncs back to frogpilotPlan.vCruise.
+        if self.driver_adjusted_speed:
+          self.driver_adjust_hold = DRIVER_ADJUST_HOLD_FRAMES
       else:
         self.v_cruise_kph = CS.cruiseState.speed * CV.MS_TO_KPH
         self.v_cruise_cluster_kph = CS.cruiseState.speedCluster * CV.MS_TO_KPH
@@ -121,12 +149,28 @@ class VCruiseHelper:
     if not self.button_change_states[button_type]["enabled"]:
       return
 
+    v_cruise_before = self.v_cruise_kph
     v_cruise_delta_interval = frogpilot_toggles.cruise_increase_long if long_press else frogpilot_toggles.cruise_increase
-    v_cruise_delta = v_cruise_delta * v_cruise_delta_interval
-    if v_cruise_delta_interval % 5 == 0 and self.v_cruise_kph % v_cruise_delta != 0:  # partial interval
-      self.v_cruise_kph = CRUISE_NEAREST_FUNC[button_type](self.v_cruise_kph / v_cruise_delta) * v_cruise_delta
+    # Step in display units (mph / kph) so imperial increments are true mph and
+    # both + and - move a full increment even when the set speed is off-grid.
+    # The SLC sync writes mph-derived values as e.g. 72.4 kph; the old kph-grid
+    # snap made - move only ~0.4 kph from 72.4 (below the override latch
+    # tolerance), so the first - looked like a no-op while + jumped a full step.
+    unit = 1.0 if is_metric else CV.MPH_TO_KPH
+    v_cruise_delta = unit * v_cruise_delta_interval
+    inc = float(v_cruise_delta_interval)
+    # Anchor on the displayed value so a set speed stored as e.g. 64.0 kph
+    # (39.77 mph, shown as 40) still steps 40 -> 45 / 35 like the UI shows.
+    cur_units = float(math.floor(self.v_cruise_kph / unit + 0.5))
+    if button_type == ButtonType.decelCruise:
+      new_units = math.floor(cur_units / inc + 1e-6) * inc
+      if abs(new_units - cur_units) < 0.05:
+        new_units -= inc
     else:
-      self.v_cruise_kph += v_cruise_delta * CRUISE_INTERVAL_SIGN[button_type]
+      new_units = math.ceil(cur_units / inc - 1e-6) * inc
+      if abs(new_units - cur_units) < 0.05:
+        new_units += inc
+    self.v_cruise_kph = new_units * unit
 
     # FrogPilot variables
     if long_press and frogpilot_toggles.set_speed_offset > 0:
@@ -139,6 +183,9 @@ class VCruiseHelper:
       self.v_cruise_kph = max(self.v_cruise_kph, CS.vEgo * CV.MS_TO_KPH)
 
     self.v_cruise_kph = clip(round(self.v_cruise_kph, 1), V_CRUISE_MIN, V_CRUISE_MAX)
+
+    # FrogPilot: mark that driver adjusted cruise speed via +/- (or set) buttons
+    self.driver_adjusted_speed = True
 
   def update_button_timers(self, CS, enabled):
     # increment timer for buttons still pressed
@@ -159,16 +206,31 @@ class VCruiseHelper:
 
     initial = V_CRUISE_INITIAL_EXPERIMENTAL_MODE if experimental_mode and not frogpilot_toggles.conditional_experimental_mode else V_CRUISE_INITIAL
 
-    # 250kph or above probably means we never had a set speed
-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_kph_last < 250:
-      self.v_cruise_kph = self.v_cruise_kph_last
+    # FrogPilot: speed limits below the low-speed floor are ignored, so SET
+    # falls back to the current vehicle speed instead of the limit.
+    low_speed_floor = LOW_SPEED_FLOOR_KPH * CV.KPH_TO_MS if frogpilot_toggles.is_metric else LOW_SPEED_FLOOR_MPH * CV.MPH_TO_MS
+
+    is_res = any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents)
+    set_usable = desired_speed_limit >= low_speed_floor and frogpilot_toggles.set_speed_limit
+
+    # RES button: restore previous cruise set value, or alert if never set
+    if is_res:
+      if self.v_cruise_kph_last > 0 and self.v_cruise_kph_last < V_CRUISE_UNSET:
+        self.v_cruise_kph = self.v_cruise_kph_last
+      # else: resumeBlocked alert thrown by controlsd.py when no previous cruise value
+    # SET button: set to limit + offset, or current cruise value if no limit
+    elif set_usable:
+      self.v_cruise_kph = int(round(clip(desired_speed_limit * CV.MS_TO_KPH, V_CRUISE_MIN, V_CRUISE_MAX)))
     else:
-      if desired_speed_limit != 0 and frogpilot_toggles.set_speed_limit:
-        self.v_cruise_kph = int(round(clip(desired_speed_limit * CV.MS_TO_KPH, V_CRUISE_MIN, V_CRUISE_MAX)))
-      else:
-        self.v_cruise_kph = int(round(clip(CS.vEgo * CV.MS_TO_KPH, initial, V_CRUISE_MAX)))
+      self.v_cruise_kph = int(round(clip(CS.vEgo * CV.MS_TO_KPH, initial, V_CRUISE_MAX)))
 
     self.v_cruise_cluster_kph = self.v_cruise_kph
+
+    # FrogPilot: mark that cruise was just initialized, so the v_cruise sync in
+    # controlsd.py does not overwrite the just-set value with a stale
+    # frogpilotPlan.vCruise. This is a short countdown rather than a latch so
+    # normal limit-following sync resumes promptly.
+    self.just_initialized = JUST_INITIALIZED_HOLD_FRAMES
 
 
 def apply_deadzone(error, deadzone):
