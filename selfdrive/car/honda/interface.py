@@ -9,6 +9,7 @@ from openpilot.selfdrive.car.honda.values import CarControllerParams, CruiseButt
 from openpilot.selfdrive.car import create_button_events, get_safety_config
 from openpilot.selfdrive.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.car.disable_ecu import disable_ecu
+from openpilot.common.swaglog import cloudlog
 
 
 ButtonType = car.CarState.ButtonEvent.Type
@@ -94,6 +95,7 @@ class CarInterface(CarInterfaceBase):
 
     eps_modified = False
     for fw in car_fw:
+      cloudlog.warning(f"ECU FW: {fw.ecu} = {fw.fwVersion}")
       if fw.ecu == "eps" and b"," in fw.fwVersion:
         eps_modified = True
 
@@ -186,7 +188,8 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.HONDA_PILOT:
       ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 4096], [0, 4096]]  # TODO: determine if there is a dead zone at the top end
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]]
+      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0., 25. * CV.MPH_TO_MS, 50. * CV.MPH_TO_MS], [0.20, 0.38, 0.5]]
+      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0., 25. * CV.MPH_TO_MS, 50. * CV.MPH_TO_MS], [0.05, 0.095, 0.125]]
 
     elif candidate == CAR.HONDA_RIDGELINE:
       ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 4096], [0, 4096]]  # TODO: determine if there is a dead zone at the top end
