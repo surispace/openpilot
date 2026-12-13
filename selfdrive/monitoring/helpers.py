@@ -392,25 +392,44 @@ class DriverMonitoring:
     return dat
 
   def run_step(self, sm):
-    # Set strictness
-    self._set_policy(
-      model_data=sm['modelV2'],
-      car_speed=sm['carState'].vEgo
-    )
+    car_speed = sm['carState'].vEgo
+    gear_shifter = sm['carState'].gearShifter
+    # Disable driver monitoring when stationary (0 speed) or in non-driving gears
+    dm_disabled = (car_speed <= 0.0) or gear_shifter in [car.CarState.GearShifter.park,
+                                                         car.CarState.GearShifter.neutral,
+                                                         car.CarState.GearShifter.reverse]
 
-    # Parse data from dmonitoringmodeld
-    self._update_states(
-      driver_state=sm['driverStateV2'],
-      cal_rpy=sm['liveCalibration'].rpyCalib,
-      car_speed=sm['carState'].vEgo,
-      op_engaged=sm['controlsState'].enabled or sm['frogpilotCarState'].alwaysOnLateralAllowed
-    )
+    if dm_disabled:
+      # Reset DM state so no distraction/unresponsive alerts or decel are emitted
+      self._reset_awareness()
+      self._reset_events()
+      self.hi_stds = 0
+      self.driver_distraction_filter.x = 0.
+      self.face_detected = sm['driverStateV2'].leftDriverData.faceProb > self.settings._FACE_THRESHOLD or \
+                           sm['driverStateV2'].rightDriverData.faceProb > self.settings._FACE_THRESHOLD
+      self.driver_distracted = False
+      self.distracted_types = []
+      self.wheel_on_right = self.wheel_on_right_default
+    else:
+      # Set strictness
+      self._set_policy(
+        model_data=sm['modelV2'],
+        car_speed=car_speed
+      )
 
-    # Update distraction events
-    self._update_events(
-      driver_engaged=sm['carState'].steeringPressed or sm['carState'].gasPressed,
-      op_engaged=sm['controlsState'].enabled or sm['frogpilotCarState'].alwaysOnLateralAllowed,
-      standstill=sm['carState'].standstill,
-      wrong_gear=sm['carState'].gearShifter in [car.CarState.GearShifter.reverse, car.CarState.GearShifter.park],
-      car_speed=sm['carState'].vEgo
-    )
+      # Parse data from dmonitoringmodeld
+      self._update_states(
+        driver_state=sm['driverStateV2'],
+        cal_rpy=sm['liveCalibration'].rpyCalib,
+        car_speed=car_speed,
+        op_engaged=sm['controlsState'].enabled or sm['frogpilotCarState'].alwaysOnLateralAllowed
+      )
+
+      # Update distraction events
+      self._update_events(
+        driver_engaged=sm['carState'].steeringPressed or sm['carState'].gasPressed,
+        op_engaged=sm['controlsState'].enabled or sm['frogpilotCarState'].alwaysOnLateralAllowed,
+        standstill=sm['carState'].standstill,
+        wrong_gear=sm['carState'].gearShifter in [car.CarState.GearShifter.reverse, car.CarState.GearShifter.park],
+        car_speed=car_speed
+      )
