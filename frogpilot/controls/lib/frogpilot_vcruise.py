@@ -31,7 +31,6 @@ class FrogPilotVCruise:
     v_cruise_cluster = max(sm["controlsState"].vCruiseCluster * CV.KPH_TO_MS, v_cruise)
 
     v_ego_cluster = max(sm["carState"].vEgoCluster, v_ego)
-    v_ego_diff = v_ego_cluster - v_ego
 
     # FrogsGoMoo's Curve Speed Controller
     self.csc.profile_learner.update(sm["carControl"].longActive, sm)
@@ -65,9 +64,22 @@ class FrogPilotVCruise:
       self.slc_offset = 0
       self.slc_target = 0
 
-    targets = [self.csc_target, v_cruise]
-    if frogpilot_toggles.speed_limit_controller and self.slc_target > 0:
-      targets.append(max(max(self.slc.overridden_speed, self.slc_target + self.slc_offset) - v_ego_diff, frogpilot_variables.CRUISING_SPEED))
+    slc_value = v_cruise
+    if frogpilot_toggles.speed_limit_controller:
+      if self.slc.overridden_speed > 0:
+        # A driver override is the set speed itself, so it may sit below the
+        # speed limit (and below the low-speed floor) without being clamped.
+        slc_value = max(self.slc.overridden_speed, frogpilot_variables.CRUISING_SPEED)
+      elif self.slc_target >= self.slc.low_speed_floor:
+        # Auto-apply only a usable (>= low-speed floor) limit. A below-floor
+        # limit is recorded by the SLC but ignored here, so the car keeps its
+        # current set speed.
+        slc_value = max(self.slc_target + self.slc_offset, frogpilot_variables.CRUISING_SPEED)
+
+    targets = [slc_value]
+
+    if self.csc_active and self.csc_target < slc_value:
+      targets.append(self.csc_target)
 
     taco_target = v_cruise
     if sm["carControl"].longActive and frogpilot_toggles.taco_tune and not frogpilot_toggles.curve_speed_controller:
@@ -79,6 +91,11 @@ class FrogPilotVCruise:
     taco_active = taco_target < v_cruise
 
     v_cruise = min(targets)
+
+    # Remember the speed actually commanded this frame. controlsd syncs the
+    # driver's set speed to this value, so a divergence next frame means the
+    # driver manually adjusted the set speed (see SpeedLimitController.update_override).
+    self.slc.last_published_speed = v_cruise
 
     self.csc_controlling_speed = self.csc_active and self.csc_target == v_cruise
     self.taco_controlling_speed = taco_active and taco_target == v_cruise

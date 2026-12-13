@@ -531,7 +531,7 @@ class Controls:
   def state_transition(self, CS):
     """Compute conditional state transitions and execute actions on state transitions"""
 
-    self.v_cruise_helper.update_v_cruise(CS, self.enabled, self.is_metric, self.sm['frogpilotPlan'].speedLimitChanged, self.frogpilot_toggles)
+    self.v_cruise_helper.update_v_cruise(CS, self.enabled, self.is_metric, self.sm['frogpilotPlan'].unconfirmedSlcSpeedLimit > 0, self.frogpilot_toggles)
 
     # decrement the soft disable timer at every step, as it's reset on
     # entrance in SOFT_DISABLING state
@@ -611,6 +611,26 @@ class Controls:
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
     self.active = self.state in ACTIVE_STATES
+
+    # FrogPilot: sync the UI/HUD cruise value to the SLC commanded speed (speed
+    # limit + offset, or the driver override) so the displayed max follows the
+    # limit, unless CSC is temporarily overriding speed (icon shown instead).
+    # Only sync while engaged and the SLC has an active limit
+    # (`slcSpeedLimit > 0`); when it is 0, `frogpilotPlan.vCruise` is stale and
+    # must not overwrite the driver-set or vEgo-based initialize_v_cruise value.
+    # Skip sync while the driver just adjusted via +/- (held briefly so the
+    # model-rate SLC can latch the override) or just after SET/RES.
+    slc_plan = self.sm['frogpilotPlan']
+    if self.enabled and self.frogpilot_toggles.speed_limit_controller \
+        and slc_plan.slcSpeedLimit > 0 \
+        and not slc_plan.cscControllingSpeed \
+        and self.v_cruise_helper.driver_adjust_hold == 0 \
+        and self.v_cruise_helper.just_initialized == 0:
+      # Round so the +/- increment logic sees a clean set-speed value instead of
+      # an m/s->kph float (e.g. 64.0008) that makes the first press a no-op.
+      self.v_cruise_helper.v_cruise_kph = round(float(slc_plan.vCruise) * CV.MS_TO_KPH, 1)
+      self.v_cruise_helper.v_cruise_cluster_kph = self.v_cruise_helper.v_cruise_kph
+
     if self.active or self.sm['frogpilotCarState'].alwaysOnLateralEnabled:
       self.current_alert_types.append(ET.WARNING)
 
