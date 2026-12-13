@@ -381,15 +381,15 @@ def speed_limit_changed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging
   unconfirmed_ms = sm["frogpilotPlan"].unconfirmedSlcSpeedLimit
   if unconfirmed_ms > 0:
     return Alert(
-      f"Press '+' to accept {speed_str}, '-' to Deny",
-      "",
-      FrogPilotAlertStatus.frogpilot, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, 3.)
+      f"New Speed Limit Detected: {speed_str}",
+      "Press '+' to Accept, '-' to Deny",
+      FrogPilotAlertStatus.frogpilot, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 3.)
   return Alert(
-    f"Speed Limit Changed {speed_str}",
+    f"Auto applied new speed limit {speed_str}",
     "",
     FrogPilotAlertStatus.frogpilot, AlertSize.small,
-    Priority.LOW, VisualAlert.none, AudibleAlert.none, 3.)
+    Priority.LOW, VisualAlert.none, AudibleAlert.engage, 3.)
 
 
 def holiday_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, frogpilot_toggles: SimpleNamespace) -> Alert:
