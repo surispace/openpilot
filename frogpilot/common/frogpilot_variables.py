@@ -1116,6 +1116,7 @@ SETTING_LABELS = {
   "SLCConfirmation": {"name": "Confirm New Speed Limits"},
   "SLCConfirmationHigher": {"name": "Confirm New Speed Limits (Higher Limits)"},
   "SLCConfirmationLower": {"name": "Confirm New Speed Limits (Lower Limits)"},
+  "SLCConfirmationThreshold": {"name": "Confirm New Speed Limits: Diff Threshold", "unit": " mph", "values": {0: "Any Change"}},
   "SLCFallback": {"name": "Speed Limit Controller: Fallback Speed", "values": {0: "Set Speed", 1: "Experimental Mode", 2: "Previous Limit"}},
   "SLCLookaheadHigher": {"name": "Higher Limit Lookahead Time", "unit": " seconds", "values": {1: "1 second"}},
   "SLCLookaheadLower": {"name": "Lower Limit Lookahead Time", "unit": " seconds", "values": {1: "1 second"}},
@@ -1520,6 +1521,7 @@ frogpilot_default_params: list[tuple[str, str | bytes, int, str]] = [
   ("SLCConfirmation", "0", 0, "0"),
   ("SLCConfirmationHigher", "0", 0, "0"),
   ("SLCConfirmationLower", "0", 0, "0"),
+  ("SLCConfirmationThreshold", "0", 0, "0"),
   ("SLCFallback", "2", 1, "0"),
   ("SLCLookaheadHigher", "0", 2, "0"),
   ("SLCLookaheadLower", "0", 2, "0"),
@@ -2191,6 +2193,7 @@ class FrogPilotVariables:
     speed_limit_confirmation = self.get_value("SLCConfirmation", condition=toggle.speed_limit_controller)
     toggle.speed_limit_confirmation_higher = self.get_value("SLCConfirmationHigher", condition=speed_limit_confirmation)
     toggle.speed_limit_confirmation_lower = self.get_value("SLCConfirmationLower", condition=speed_limit_confirmation)
+    toggle.speed_limit_confirmation_threshold = self.get_value("SLCConfirmationThreshold", cast=float, condition=speed_limit_confirmation, default=0)
     slc_override_method = self.get_value("SLCOverride", cast=int, condition=toggle.speed_limit_controller)
     toggle.speed_limit_controller_override_manual = slc_override_method == 1
     toggle.speed_limit_controller_override_set_speed = slc_override_method == 2

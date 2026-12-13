@@ -1141,6 +1141,17 @@ ROWS = [
     "widget": "button_toggle"
   },
   {
+    "description": ("<b>How much a new speed limit has to differ from the current one before openpilot asks you to confirm it.</b><br><br>" +
+                    "Set to 0 to be asked about every change. Each step is 5."),
+    "key": "SLCConfirmationThreshold",
+    "order": 1,
+    "path": ("Driving Controls", "GAS / BRAKE", "Speed Limit Controller", "Speed Limit Changes"),
+    "title": "Confirmation Diff Threshold",
+    "value": rows.number(0, 50, step=5, unit="", labels={0: "Any Change"}),
+    "visible": lambda context: context.params.get_bool("SLCConfirmation"),
+    "widget": "value"
+  },
+  {
     "description": ("<b>Always read dashboard speed limit signs in mph.</b> Turn this on if the cluster shows mph but the limit is interpreted as " +
                     "km/h."),
     "key": "ForceMPHDashboard",

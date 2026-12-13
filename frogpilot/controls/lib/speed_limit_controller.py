@@ -18,9 +18,6 @@ MAPBOX_RETRY_DELAY = 10
 
 SPEED_LIMIT_CONFIRMATION_TIMEOUT = 30
 
-SLC_CONFIRMATION_THRESHOLD_MPH = 10
-SLC_CONFIRMATION_THRESHOLD_KPH = 10
-
 # Driver override via the +/- buttons.
 # The buttons are handled by controlsd at 100 Hz, but this controller runs at
 # model rate (20 Hz). Rather than sampling raw button events (which can be
@@ -151,9 +148,12 @@ class SpeedLimitController:
 
   @property
   def confirmation_threshold(self):
+    # UI setting "Confirmation Diff Threshold" (0 = any change, else 5-unit steps).
+    # The stored value is in displayed units; convert to m/s here.
+    threshold = self.frogpilot_toggles.speed_limit_confirmation_threshold
     if self.frogpilot_toggles.is_metric:
-      return SLC_CONFIRMATION_THRESHOLD_KPH * CV.KPH_TO_MS
-    return SLC_CONFIRMATION_THRESHOLD_MPH * CV.MPH_TO_MS
+      return threshold * CV.KPH_TO_MS
+    return threshold * CV.MPH_TO_MS
 
   @property
   def low_speed_floor(self):

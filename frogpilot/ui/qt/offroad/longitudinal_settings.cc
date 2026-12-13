@@ -191,6 +191,7 @@ FrogPilotLongitudinalPanel::FrogPilotLongitudinalPanel(FrogPilotSettingsWindow *
     {"SLCOverride", tr("Override Speed"), tr("<b>The speed used by \"Speed Limit Controller\" after you manually drive faster than the posted limit.</b><br><br>- <b>None</b>: Go back to the posted limit as soon as you are off the gas<br>- <b>Set With Gas Pedal</b>: Use the highest speed reached while pressing the gas<br>- <b>Max Set Speed</b>: Use the cruise set speed<br><br>Overrides clear when openpilot disengages."), ""},
     {"SLCQOL", tr("Speed Limit Changes"), tr("<b>Smaller changes to how \"Speed Limit Controller\" behaves.</b>"), ""},
     {"SLCConfirmation", tr("Confirm New Speed Limits"), tr("<b>Ask before changing to a new speed limit, with the \"Lower Limits\" and \"Higher Limits\" buttons choosing which changes need your approval.</b><br><br>Neither button starts on, so pick at least one or openpilot keeps accepting every new limit without asking. To accept, tap the flashing widget on the driving screen or press the Cruise Increase button. To deny, press Cruise Decrease or ignore it for 30 seconds."), ""},
+    {"SLCConfirmationThreshold", tr("Confirmation Diff Threshold"), tr("<b>How much a new speed limit has to differ from the current one before openpilot asks you to confirm it.</b><br><br>Set to 0 to be asked about every change. Each step is 5."), ""},
     {"ForceMPHDashboard", tr("Force MPH from Dashboard"), tr("<b>Always read dashboard speed limit signs in mph.</b> Turn this on if the cluster shows mph but the limit is interpreted as km/h."), ""},
     {"SLCLookaheadHigher", tr("Higher Limit Lookahead Time"), tr("<b>How far ahead openpilot looks for a higher speed limit coming up.</b><br><br>This reads from your downloaded map data."), ""},
     {"SLCLookaheadLower", tr("Lower Limit Lookahead Time"), tr("<b>How far ahead openpilot looks for a lower speed limit coming up.</b><br><br>This reads from your downloaded map data."), ""},
@@ -601,6 +602,9 @@ FrogPilotLongitudinalPanel::FrogPilotLongitudinalPanel(FrogPilotSettingsWindow *
       std::vector<QString> confirmationToggles{"SLCConfirmationLower", "SLCConfirmationHigher"};
       std::vector<QString> confirmationToggleNames{tr("Lower Limits"), tr("Higher Limits")};
       longitudinalToggle = new FrogPilotButtonToggleControl(param, title, desc, icon, confirmationToggles, confirmationToggleNames);
+    } else if (param == "SLCConfirmationThreshold") {
+      std::map<float, QString> thresholdLabels{{0, tr("Any Change")}};
+      longitudinalToggle = new FrogPilotParamValueControl(param, title, desc, icon, 0, 50, QString(), thresholdLabels, 5);
     } else if (param == "SLCLookaheadHigher" || param == "SLCLookaheadLower") {
       std::map<float, QString> lookaheadLabels;
       for (int i = 0; i <= 30; ++i) {
