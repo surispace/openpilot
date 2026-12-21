@@ -362,8 +362,19 @@ class SpeedLimitController:
           self.target = desired_target
 
           self.speed_limit_changed_timer = 0
+
+          self.current_speed_limit = desired_target
           return
 
+    # Hold the last known limit on the sign instead of blanking it when no
+    # limit is present for the current location. A real limit (raw or a
+    # fallback) always replaces the held value.
+    if desired_target > 0:
+      self.current_speed_limit = desired_target
+    elif self.previous_target >= low_speed_floor:
+      self.current_speed_limit = self.previous_target
+    else:
+      self.current_speed_limit = 0
 
     if desired_target == 0:
       self.target = 0
