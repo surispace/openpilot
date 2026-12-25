@@ -11,7 +11,8 @@ from types import SimpleNamespace
 EventName = log.OnroadEvent.EventName
 dm_settings = DRIVER_MONITOR_SETTINGS(night_star_timing=False)  # Night Star port: these cases check the stock timing
 
-TEST_TIMESPAN = 120  # seconds
+TEST_TIMESPAN = 150  # seconds
+DISTRACTED_SECONDS_TO_GREEN = dm_settings._VISION_POLICY_ALERT_1_TIMEOUT + 1
 DISTRACTED_SECONDS_TO_ORANGE = dm_settings._VISION_POLICY_ALERT_2_TIMEOUT + 1
 DISTRACTED_SECONDS_TO_RED = dm_settings._VISION_POLICY_ALERT_3_TIMEOUT + 1
 INVISIBLE_SECONDS_TO_ORANGE = dm_settings._WHEELTOUCH_POLICY_ALERT_2_TIMEOUT + 1
@@ -179,7 +180,7 @@ class TestMonitoring(OpenpilotTestCase):
   # engaged, invisible driver, down to orange, driver touches wheel; then down to orange again, driver appears
   #  - both actions should clear the alert, but momentary appearance should not
   def test_sometimes_transparent_commuter(self):
-    for _visible_time in (0.5, 10):
+    for _visible_time in (0.5, 30):
       ds_vector = always_no_face[:]*2
       interaction_vector = always_false[:]*2
       ds_vector[int((2*INVISIBLE_SECONDS_TO_ORANGE+1)/DT_DMON):int((2*INVISIBLE_SECONDS_TO_ORANGE+1+_visible_time)/DT_DMON)] = \
@@ -192,7 +193,7 @@ class TestMonitoring(OpenpilotTestCase):
       if _visible_time == 0.5:
         assert alert_lvls[int((INVISIBLE_SECONDS_TO_ORANGE*2+1-0.1)/DT_DMON)] == 2
         assert alert_lvls[int((INVISIBLE_SECONDS_TO_ORANGE*2+1+0.1+_visible_time)/DT_DMON)] == 2
-      elif _visible_time == 10:
+      elif _visible_time == 30:
         assert alert_lvls[int((INVISIBLE_SECONDS_TO_ORANGE*2+1-0.1)/DT_DMON)] == 2
         assert alert_lvls[int((INVISIBLE_SECONDS_TO_ORANGE*2+1+0.1+_visible_time)/DT_DMON)] == 0
 
@@ -287,7 +288,7 @@ class TestMonitoring(OpenpilotTestCase):
     sleep.leftDriverData.sleepProb = .9
     dm = DriverMonitoring(settings=dm_settings)  # stock timing: the 24 h default never fires alert 1
     for count in range(1, 16):
-      for msg in [sleep] * 120 + [msg_ATTENTIVE] * 400:
+      for msg in [sleep] * int(DISTRACTED_SECONDS_TO_GREEN / DT_DMON) + [msg_ATTENTIVE] * 400:
         dm._update_states(msg, [0, 0, 0], 30, True, False)
         dm._update_events(False, True, False, False)
         if dm.alert_level == 1:
@@ -319,14 +320,16 @@ class TestMonitoring(OpenpilotTestCase):
     phone.leftDriverData.phoneProb = .9
     no_face_sleep = make_msg(False)
     no_face_sleep.leftDriverData.sleepProb = .9
-    for msg, engaged, expected in ((sleep, True, 1), (sleep, False, 0), (msg_DISTRACTED, True, 0),
-                                   (phone, True, 0), (no_face_sleep, True, 0)):
-      _, dm = self._run_seq([msg] * 240, always_false, [engaged] * 240, always_false)
+    _green_frames = int(DISTRACTED_SECONDS_TO_GREEN / DT_DMON)
+    for msg, engaged, expected, frames in ((sleep, True, 1, _green_frames), (sleep, False, 0, _green_frames),
+                                           (msg_DISTRACTED, True, 0, _green_frames), (phone, True, 0, _green_frames),
+                                           (no_face_sleep, True, 0, 240)):
+      _, dm = self._run_seq([msg] * frames, always_false, [engaged] * frames, always_false)
       assert dm.sleep_alert_1_cnt == expected
       assert not dm.lockout_active
 
     # Sleep starting during an existing L1 is not a new entry.
-    _, dm = self._run_seq([msg_DISTRACTED] * 120 + [sleep] * 40, always_false, always_true, always_false)
+    _, dm = self._run_seq([msg_DISTRACTED] * _green_frames + [sleep] * 40, always_false, always_true, always_false)
     assert dm.sleep_alert_1_cnt == 0
 
   def test_sleep_resets_require_a_new_episode(self):
@@ -381,13 +384,15 @@ class TestMonitoring(OpenpilotTestCase):
   def test_sleep_recovery_preserves_normal_dm_red(self):
     sleep = make_msg(True)
     sleep.leftDriverData.sleepProb = .9
-    levels, dm = self._run_seq([sleep] * 380 + [msg_ATTENTIVE] * 40, always_false, [True] * 419 + [False], always_false)
-    assert levels[380:] == [3] * 39 + [0]
+    _red_frames = int((DISTRACTED_SECONDS_TO_RED + 5) / DT_DMON)
+    _engaged = [True] * (_red_frames + 39) + [False]
+    levels, dm = self._run_seq([sleep] * _red_frames + [msg_ATTENTIVE] * 40, always_false, _engaged, always_false)
+    assert levels[_red_frames:] == [3] * 39 + [0]
     assert self.sleep_alert_frames == [200]
     assert dm.always_on_sleep_filter.frames == 0 and dm.awareness == 1.
     assert dm.alert_3_cnt == 1
     with patch.object(AlwaysOnSleepFilter, 'update'):
-      normal_levels, _ = self._run_seq([sleep] * 380 + [msg_ATTENTIVE] * 40, always_false, [True] * 419 + [False], always_false)
+      normal_levels, _ = self._run_seq([sleep] * _red_frames + [msg_ATTENTIVE] * 40, always_false, _engaged, always_false)
     assert levels == normal_levels
 
 
@@ -412,7 +417,7 @@ def test_testing_mode_selects_the_monitoring_timing():
       return self.testing
 
   stock = monitoring_settings_for(SavedPreference(False))
-  assert (stock._VISION_POLICY_ALERT_1_TIMEOUT, stock._VISION_POLICY_ALERT_2_TIMEOUT, stock._VISION_POLICY_ALERT_3_TIMEOUT) == (5., 8., 13.)
+  assert (stock._VISION_POLICY_ALERT_1_TIMEOUT, stock._VISION_POLICY_ALERT_2_TIMEOUT, stock._VISION_POLICY_ALERT_3_TIMEOUT) == (30., 45., 60.)
   assert (stock._WHEELTOUCH_POLICY_ALERT_1_TIMEOUT, stock._WHEELTOUCH_POLICY_ALERT_2_TIMEOUT,
           stock._WHEELTOUCH_POLICY_ALERT_3_TIMEOUT) == (5., 15., 25.)
   assert (stock._MAX_ALERT_3, stock._MAX_NO_RESPONSE) == (2, 1)
@@ -427,8 +432,8 @@ def test_testing_mode_unset_keeps_the_stock_timing(tmp_path):
   # library that predates the key, or an unreadable value all keep stock driver monitoring.
   from openpilot.common.params import Params
   unset = monitoring_settings_for(Params(str(tmp_path)))
-  assert unset._VISION_POLICY_ALERT_3_TIMEOUT == 13.
-  assert monitoring_settings_for(OldParamsLibrary())._VISION_POLICY_ALERT_3_TIMEOUT == 13.
+  assert unset._VISION_POLICY_ALERT_3_TIMEOUT == 60.
+  assert monitoring_settings_for(OldParamsLibrary())._VISION_POLICY_ALERT_3_TIMEOUT == 60.
 
 
 class OldParamsLibrary:
