@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import bisect
 import math
-import os
 from enum import IntEnum
 from collections.abc import Callable
 
@@ -284,11 +283,8 @@ def temporary_steering_advisory(CP, CS, sm, metric, soft_disable_time, personali
 
 
 def startup_master_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
-  branch = get_short_branch()  # Ensure get_short_branch is cached to avoid lags on startup
-  if "REPLAY" in os.environ:
-    branch = "replay"
-
-  return StartupAlert("WARNING: This branch is not tested", branch, alert_status=AlertStatus.userPrompt)
+  get_short_branch()  # Ensure get_short_branch is cached to avoid lags on startup
+  return StartupAlert("Be ready to take over at any time")
 
 def below_engage_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   return NoEntryAlert(f"Drive above {get_display_speed(CP.minEnableSpeed, metric)} to engage")
